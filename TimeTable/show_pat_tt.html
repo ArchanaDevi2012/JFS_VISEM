@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Batch-wise Timetable</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
+    <style>
+        table {
+            width: 80%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+
+        th,
+        td {
+            border: 1px solid black;
+            padding: 8px;
+            text-align: center;
+        }
+
+        th {
+            background: lightblue;
+        }
+
+        .batch-title {
+            font-weight: bold;
+            font-size: 20px;
+            margin-top: 30px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h2>Search Faculty</h2>
+    <div style="margin-bottom: 20px;">
+        <label for="facultySelect"><strong>Filter by Faculty:</strong></label>
+        <select id="facultySelect" onchange="filterByFaculty()" style="padding:8px; width:300px; margin-right: 20px;">
+            <option value="">Select Faculty...</option>
+        </select>
+
+        <span>Or search text:</span>
+        <input type="text" id="facultySearch" placeholder="Enter text..." style="padding:8px;width:150px;">
+        <button onclick="searchFaculty()">Highlight</button>
+        <button onclick="resetSearch()">Reset</button>
+    </div>
+
+    <h2>Upload CSV File</h2>
+    <input type="file" id="csvFile" accept=".csv">
+
+    <div id="tables"></div>
+
+    <script>
+        // Global variables
+        let globalTimetable = {};
+        let allFaculties = new Set();
+
+        document.getElementById("csvFile").addEventListener("change", function () {
+            Papa.parse(this.files[0], {
+                header: true,
+                skipEmptyLines: true,
+                complete: function (result) {
+                    processCSV(result.data);
+                }
+            });
+        });
+
+        function processCSV(data) {
+            globalTimetable = {};
+            allFaculties.clear();
+
+            data.forEach(row => {
+                const batch = row["BATCH"];
+                const day = row["DAY"];
+                const session = row["SESSION"];  // FN / AN
+                const course = row["COURSE"];
+                const room = row["ROOM"];
+                const faculty = row["FACULTY"];
+
+                if (!batch || !day || !session) return;
+
+                if (faculty) {
+                    allFaculties.add(faculty.trim());
+                }
+
+                if (!globalTimetable[batch]) {
+                    globalTimetable[batch] = {};
+                }
+                if (!globalTimetable[batch][day]) {
+                    globalTimetable[batch][day] = { FN: "", AN: "" };
+                }
+
+                // store course + room + faculty
+                globalTimetable[batch][day][session] = `${course}<br>Room: ${room}<br>Faculty:${faculty}`;
+            });
+
+            populateFacultyDropdown();
+            buildTables(globalTimetable);
+        }
+
+        function populateFacultyDropdown() {
+            const select = document.getElementById("facultySelect");
+            select.innerHTML = '<option value="">Select Faculty...</option>';
+
+            const sortedFaculties = Array.from(allFaculties).sort();
+            sortedFaculties.forEach(fac => {
+                const opt = document.createElement("option");
+                opt.value = fac;
+                opt.textContent = fac;
+                select.appendChild(opt);
+            });
+        }
+
+        function filterByFaculty() {
+            const selectedFac = document.getElementById("facultySelect").value;
+            buildTables(globalTimetable, selectedFac);
+        }
+
+        function buildTables(timetable, filterFaculty = null) {
+            const container = document.getElementById("tables");
+            container.innerHTML = "";
+
+            const days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
+            let anyTableShown = false;
+
+            for (const batch in timetable) {
+                // If filtering, check if this batch has any relevant slots
+                if (filterFaculty) {
+                    let batchHasMatch = false;
+                    for (const d of days) {
+                        const fn = timetable[batch][d]?.FN || "";
+                        const an = timetable[batch][d]?.AN || "";
+                        if (fn.includes("Faculty:" + filterFaculty) || an.includes("Faculty:" + filterFaculty)) {
+                            batchHasMatch = true;
+                            break;
+                        }
+                    }
+                    if (!batchHasMatch) continue;
+                }
+
+                // Wrapper div for each table + button
+                const wrapper = document.createElement("div");
+                wrapper.style.marginBottom = "40px";
+
+                // Title
+                const title = document.createElement("div");
+                title.className = "batch-title";
+                title.innerHTML = `Batch: ${batch}`;
+
+                // Print button
+                const btn = document.createElement("button");
+                btn.innerHTML = "Print This Timetable";
+                btn.style.marginBottom = "10px";
+                btn.onclick = function () {
+                    printTable(batch);
+                };
+
+                // Table
+                const table = document.createElement("table");
+                table.id = `table_${batch}`;
+
+                let html = "<tr><th>DAY</th><th>FN</th><th rowspan=7>L<br>U<br>N<br>C<br>H</th><th>AN</th></tr>";
+                let rowCount = 0;
+
+                days.forEach(day => {
+                    let fn = timetable[batch][day]?.FN || "";
+                    let an = timetable[batch][day]?.AN || "";
+
+                    if (filterFaculty) {
+                        const fnMatch = fn.includes("Faculty:" + filterFaculty);
+                        const anMatch = an.includes("Faculty:" + filterFaculty);
+
+                        if (!fnMatch && !anMatch) {
+                            return; // Skip day row if no match
+                        }
+
+                        // Optional: clear non-matching slots
+                        if (!fnMatch) fn = "";
+                        if (!anMatch) an = "";
+                    }
+
+                    html += `
+                <tr>
+                    <td>${day}</td>
+                    <td>${fn}</td>
+                    <td>${an}</td>
+                </tr>
+            `;
+                    rowCount++;
+                });
+
+                // Double check if rows exist (though batch check should suffice)
+                if (rowCount === 0 && filterFaculty) continue;
+
+                table.innerHTML = html;
+
+                // Add everything to wrapper
+                wrapper.appendChild(title);
+                wrapper.appendChild(btn);
+                wrapper.appendChild(table);
+
+                container.appendChild(wrapper);
+                anyTableShown = true;
+            }
+
+            if (!anyTableShown && filterFaculty) {
+                container.innerHTML = "<h3>No records found for the selected faculty.</h3>";
+            } else if (!anyTableShown && !filterFaculty && Object.keys(timetable).length === 0) {
+                container.innerHTML = "<h3>No data loaded. Please upload a CSV file.</h3>";
+            }
+        }
+
+        // Print only selected batch table
+        function printTable(batch) {
+            const tableHTML = document.getElementById(`table_${batch}`)?.outerHTML;
+            if (!tableHTML) return;
+
+            const title = `<h2>Batch: ${batch}</h2>`;
+
+            const printWindow = window.open("", "", "width=900,height=600");
+            printWindow.document.write(`
+        <html>
+        <head>
+            <title>Print</title>
+            <style>
+                table { width: 100%; border-collapse: collapse; }
+                th, td { border: 1px solid black; padding: 8px; text-align: center; }
+                th { background: lightblue; }
+            </style>
+        </head>
+        <body>
+            ${title}
+            ${tableHTML}
+        </body>
+        </html>
+    `);
+
+            printWindow.document.close();
+            printWindow.print();
+        }
+
+        function searchFaculty() {
+            const keyword = document.getElementById("facultySearch").value.trim().toLowerCase();
+            if (!keyword) return;
+
+            const allTables = document.querySelectorAll("table");
+
+            allTables.forEach(table => {
+                let matchFound = false;
+                const cells = table.querySelectorAll("td");
+
+                cells.forEach(cell => {
+                    if (cell.innerHTML.toLowerCase().includes("faculty:" + keyword)) {
+                        cell.style.backgroundColor = "#ffff99";
+                        matchFound = true;
+                    } else {
+                        cell.style.backgroundColor = "";
+                    }
+                });
+
+                // hide table if no match
+                table.parentElement.style.display = matchFound ? "block" : "none";
+            });
+        }
+
+        function resetSearch() {
+            document.getElementById("facultySearch").value = "";
+            document.getElementById("facultySelect").value = "";
+            buildTables(globalTimetable); // Restore full view
+        }
+    </script>
+
+</body>
+
+</html>
